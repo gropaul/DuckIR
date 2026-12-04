@@ -27,14 +27,14 @@ h3 { font-size: 16px; font-weight: 600; margin: 24px 0 4px; }
 .buttons button + button { border-left: 1px solid var(--border); }
 .buttons button[aria-pressed="true"] { background: var(--subtle); font-weight: 600; }
 
-.values { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid var(--border); border-radius: 6px; }
+.values { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border: 1px solid var(--border); border-radius: 6px; }
 .value { padding: 12px 14px; }
 .value + .value { border-left: 1px solid var(--border); }
 .value .title { font-size: 12px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
 .value .number { font-size: 26px; font-weight: 600; white-space: nowrap; }
 .value .sub { font-size: 13px; color: var(--muted); }
 @media (max-width: 640px) {
-  .values { grid-template-columns: 1fr 1fr; }
+  .values { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
   .value:nth-child(odd) { border-left: 0; }
   .value:nth-child(n + 3) { border-top: 1px solid var(--border); }
 }
@@ -72,6 +72,8 @@ svg text.faster { fill: var(--faster); }
 <script type="text/csv" id="samples">/*__SAMPLES_CSV__*/</script>
 <script>
 const NOISE = 0.03, LIMIT = 0.10;
+// A folder at one thread count fails the gate when the geomean of its medians rises by LIMIT: test_runner.py's own gate,
+// but on all runs instead of the initial ones, and without its 50 ms limit.
 // The five ranges of the relative change, which together hold every benchmark.
 // color: of its bars and dots; alert: its count is coloured too.
 const RANGES = [
@@ -99,13 +101,16 @@ const relative = () => state.diff === 'relative';
 const shown = (r, seconds = r.prMedian) => relative() ? seconds / r.baseMedian - 1 : seconds - r.baseMedian;
 const fmtShown = v => relative() ? fmtPercent(v) : fmtDiff(v);
 
-// One result per (threads, benchmark), from the CSV rows: benchmark, threads, side, run, seconds.
-const results = new Map();
+// One result per (threads, benchmark), from the CSV rows: benchmark, threads, side, seconds. A failed benchmark has one
+// row with the side failed. A benchmark is judged on all its runs, the initial and the confirmation runs alike.
+const results = new Map(), failed = [];
 for (const line of document.getElementById('samples').textContent.trim().split('\n').slice(1)) {
-  const [benchmark, threads, side, , seconds] = line.split(',');
+  const [benchmark, threads, side, seconds] = line.split(',');
   const name = benchmark.replace(/^benchmark\/|\.benchmark$/g, ''), key = `${threads}|${name}`;
+  if (side === 'failed') { failed.push({ threads: +threads, name }); continue; }
   // path: the benchmark's folder below benchmark/, e.g. vss/insert.
-  if (!results.has(key)) results.set(key, { threads: +threads, name, path: name.replace(/\/[^/]*$/, ''), base: [], pr: [] });
+  if (!results.has(key)) results.set(key, { threads: +threads, name, path: name.replace(/\/[^/]*$/, ''),
+    base: [], pr: [] });
   results.get(key)[side].push(+seconds);
 }
 for (const r of results.values()) {
@@ -113,7 +118,7 @@ for (const r of results.values()) {
   r.change = r.prMedian / r.baseMedian - 1;
   r.range = rangeOf(r.change);
 }
-const threadCounts = [...new Set([...results.values()].map(r => r.threads))].sort((a, b) => a - b);
+const threadCounts = [...new Set([...results.values(), ...failed].map(r => r.threads))].sort((a, b) => a - b);
 const folders = [...new Set([...results.values()].map(r => r.path))].sort();
 state.threads = threadCounts[0];
 const under = (path, prefix) => !prefix || path === prefix || path.startsWith(prefix + '/');
@@ -128,19 +133,32 @@ function renderOverview(rows) {
   const value = (title, number, sub, color) =>
     `<div class="value"><div class="title">${title}</div><div class="number ${color}">${number}</div><div class="sub">${sub}</div></div>`;
   const changed = rows.filter(r => r.range.color !== 'same').sort((a, b) => b.change - a.change);
+  const failedNames = failed.filter(f => f.threads === state.threads).map(f => f.name);
+  const gates = folders.map(folder => {
+    const own = rows.filter(r => r.path === folder);
+    return { folder, base: geomean(own.map(r => r.baseMedian)), pr: geomean(own.map(r => r.prMedian)) };
+  }).filter(g => g.pr / g.base - 1 >= LIMIT);
   document.getElementById('overview').innerHTML = `<div class="values">
-    ${value('Geomean change', relative() ? fmtPercent(gmPr / gmBase - 1) : fmtDiff(gmPr - gmBase),
-      `${fmtTime(gmBase)} → ${fmtTime(gmPr)}`, gmRange.alert ? gmRange.color : '')}
+    ${gates.length ? value('Failed gates', gates.length, `geomean ≥ +${LIMIT * 100}%`, 'slower') : ''}
+    ${failedNames.length ? value('Failed', failedNames.length, 'see the job logs', 'slower') : ''}
+    ${rows.length ? value('Geomean change', relative() ? fmtPercent(gmPr / gmBase - 1) : fmtDiff(gmPr - gmBase),
+      `${fmtTime(gmBase)} → ${fmtTime(gmPr)}`, gmRange.alert ? gmRange.color : '') : ''}
     ${RANGES.map(range => {
       const n = rows.filter(r => r.range === range).length;
       return value(range.title, n, range.sub, n && range.alert ? range.color : '');
     }).join('')}
     </div>
+    ${gates.length ? `<h3>Failed geomean gates</h3><table>
+      <tr><th>Folder</th><th>Base</th><th>PR</th><th>Change</th></tr>
+      ${gates.map(g => `<tr><td class="mono">${g.folder}/</td><td>${fmtTime(g.base)}</td><td>${fmtTime(g.pr)}</td>
+        <td class="change slower">${fmtShown(relative() ? g.pr / g.base - 1 : g.pr - g.base)}</td></tr>`).join('')}
+    </table>` : ''}
     ${changed.length ? `<h3>Outside ±${NOISE * 100}%</h3><table>
       <tr><th>Benchmark</th><th>Base</th><th>PR</th><th>Change</th></tr>
       ${changed.map(r => `<tr><td class="mono">${r.name}</td><td>${fmtTime(r.baseMedian)}</td><td>${fmtTime(r.prMedian)}</td>
         <td class="change ${r.range.color}">${fmtShown(shown(r))}</td></tr>`).join('')}
-    </table>` : ''}`;
+    </table>` : ''}
+    ${failedNames.length ? `<h3>Failed</h3><table>${failedNames.map(name => `<tr><td class="mono">${name}</td></tr>`).join('')}</table>` : ''}`;
 }
 
 // One row of buttons per level of the selected path, plus one for the level below it.

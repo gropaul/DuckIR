@@ -34,7 +34,9 @@ jobs:
           gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'regression-logs-*' --dir logs || exit 0
           pr_url="$(gh pr list --repo "$GITHUB_REPOSITORY" --state all --search "$SHA" --json url --jq '.[0].url')"
           python3 .github/regression/build_report.py regression-samples.csv regression-report.html "$pr_url" \
-            logs/*/runner-*.log > description.txt
+            logs/*/runner-*.log > result.txt
+          echo "conclusion=$(head -1 result.txt)" >> "$GITHUB_OUTPUT"
+          tail -n +2 result.txt > description.txt
           echo "built=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -54,9 +56,10 @@ jobs:
         if: steps.build.outputs.built == 'true'
         env:
           URL: ${{ steps.report.outputs.artifact-url }}
+          CONCLUSION: ${{ steps.build.outputs.conclusion }}
         run: |
           echo "[Regression report]($URL)" >> "$GITHUB_STEP_SUMMARY"
-          # neutral: the report informs and never blocks the PR.
+          # failure on a failed benchmark or geomean gate; the Regression Test job itself always passes.
           gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name="Regression Report" -f head_sha="$SHA" -f status=completed \
-            -f conclusion=neutral -f details_url="$URL" -f "output[title]=$(cat description.txt)" \
+            -f conclusion="$CONCLUSION" -f details_url="$URL" -f "output[title]=$(cat description.txt)" \
             -f "output[summary]=[Open the regression report]($URL)"

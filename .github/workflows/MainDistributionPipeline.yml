@@ -58,8 +58,7 @@ jobs:
     uses: ./.github/workflows/RegressionTest.yml
     with:
       folders: ${{ needs.regression-prepare.outputs.folders }}
-    # A called workflow gets at most its caller's permissions; the regression job downloads the base's artifacts and reads the PR's labels.
+    # A called workflow gets at most its caller's permissions; the regression job downloads the base's artifacts.
     permissions:
       actions: read
       contents: read
-      pull-requests: read
