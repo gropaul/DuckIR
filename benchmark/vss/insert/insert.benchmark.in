@@ -1,0 +1,31 @@
+# name: benchmark/vss/insert/insert.benchmark.in
+# description: INSERT plus sync that grows an indexed table of the first 40% of sift1m_rows SIFT1M vectors to all sift1m_rows, both plus half a row group: the insert fills the open row group (appended to its mirror) and adds new row groups (built)
+# group: [vss]
+
+name Insert and sync DUCKIR_VSS ${QUANTIZATION}
+
+# duckir looks up array_distance when it loads, so core_functions has to load first.
+require core_functions
+
+require duckir
+
+include benchmark/vss/sift1m.benchmark.in
+
+load
+ATTACH '${BENCHMARK_DIR}/sift1m.duckdb' AS sift1m;
+CREATE TABLE IF NOT EXISTS sift1m.base AS SELECT idx AS id, emb::FLOAT[128] AS embedding FROM '${sift1m_train}';
+ATTACH '${BENCHMARK_DIR}/vss_insert_${QUANTIZATION}.db' AS vss (ROW_GROUP_SIZE ${sift1m_row_group_size});
+USE vss;
+SET checkpoint_threshold = '10GB';
+CREATE OR REPLACE TABLE vectors AS FROM sift1m.base WHERE id < ${sift1m_rows} * 2 // 5 + ${sift1m_row_group_size} // 2;
+CREATE INDEX vectors_index ON vectors USING DUCKIR_VSS (embedding) WITH (quantization = '${QUANTIZATION}', seed = 0);
+CALL duckir_vss_sync_index('vectors_index');
+
+run
+INSERT INTO vectors FROM sift1m.base WHERE id >= ${sift1m_rows} * 2 // 5 + ${sift1m_row_group_size} // 2 AND id < ${sift1m_rows} + ${sift1m_row_group_size} // 2;
+CALL duckir_vss_sync_index('vectors_index');
+
+cleanup
+CREATE OR REPLACE TABLE vectors AS FROM sift1m.base WHERE id < ${sift1m_rows} * 2 // 5 + ${sift1m_row_group_size} // 2;
+CREATE INDEX vectors_index ON vectors USING DUCKIR_VSS (embedding) WITH (quantization = '${QUANTIZATION}', seed = 0);
+CALL duckir_vss_sync_index('vectors_index');

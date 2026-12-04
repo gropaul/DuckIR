@@ -21,19 +21,20 @@ jobs:
       - name: Detect currently pinned DuckDB version
         id: current
         run: |
-          # Only the duckdb_version inputs are tracked; extension-ci-tools refs
-          # are pinned by hand. All duckdb_version lines must agree.
-          versions=$(grep -oE '^\s+duckdb_version:\s*v[0-9]+\.[0-9]+\.[0-9]+' \
-            .github/workflows/MainDistributionPipeline.yml | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | sort -u)
-          if [[ -z "$versions" ]]; then
+          # Only the &duckdb_version anchor is tracked; extension-ci-tools refs are pinned by hand.
+          current=$(grep -oE '^\s+duckdb_version: &duckdb_version v[0-9]+\.[0-9]+\.[0-9]+' \
+            .github/workflows/MainDistributionPipeline.yml | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+')
+          if [[ -z "$current" ]]; then
             echo "could not detect current duckdb_version" >&2
             exit 1
           fi
-          if [[ $(wc -l <<< "$versions") -ne 1 ]]; then
-            echo "inconsistent duckdb_version values:" $versions >&2
+          # A bump rewrites only the anchor, so every other duckdb_version line has to be the *duckdb_version alias.
+          literal=$(grep -E '^\s+duckdb_version:' .github/workflows/MainDistributionPipeline.yml \
+            | grep -vE 'duckdb_version: (&duckdb_version v[0-9]+\.[0-9]+\.[0-9]+|\*duckdb_version)\s*$' || true)
+          if [[ -n "$literal" ]]; then
+            echo "duckdb_version lines that a bump would miss:" $literal >&2
             exit 1
           fi
-          current="$versions"
           echo "version=$current" >> "$GITHUB_OUTPUT"
           echo "Currently pinned: $current"
 

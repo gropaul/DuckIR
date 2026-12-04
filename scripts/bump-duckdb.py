@@ -4,8 +4,7 @@
 Updates:
   - duckdb submodule              -> checked out at <new_version>
   - .github/workflows/MainDistributionPipeline.yml:
-      * duckdb-stable-build job: duckdb_version
-      * code-quality-check job:  duckdb_version
+      * duckdb_version: the &duckdb_version anchor, which every call reuses
 
 The extension-ci-tools submodule and refs (uses / ci_tools_version) are
 pinned by hand and left untouched.
@@ -28,6 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW_PATH = REPO_ROOT / ".github" / "workflows" / "MainDistributionPipeline.yml"
 
 VERSION_RE = re.compile(r"^v\d+\.\d+\.\d+$")
+# The one line of MainDistributionPipeline.yml that names the DuckDB version; the other calls use *duckdb_version.
+DUCKDB_VERSION_LINE = r"^(\s+duckdb_version: &duckdb_version )(v\d+\.\d+\.\d+)\s*$"
 
 logger = logging.getLogger("bump-duckdb")
 
@@ -64,11 +65,11 @@ def ensure_clean_tree() -> None:
 def detect_current_version() -> str:
     text = WORKFLOW_PATH.read_text()
     m = re.search(
-        r"^\s+duckdb_version:\s*(v\d+\.\d+\.\d+)\s*$", text, re.MULTILINE
+        DUCKDB_VERSION_LINE, text, re.MULTILINE
     )
     if not m:
         die("could not detect current DuckDB version from workflow file")
-    return m.group(1)  # type: ignore[union-attr]
+    return m.group(2)  # type: ignore[union-attr]
 
 
 def remote_ref_exists(submodule: Path, ref: str) -> bool:
@@ -110,32 +111,9 @@ def update_submodule(path: str, new_version: str) -> None:
     run(["git", "add", path], cwd=REPO_ROOT)
 
 
-def _replace_in_job(text: str, job: str, line_re: str, old: str, new: str) -> str:
-    """Replace `old` with `new` on the first line within `job`'s block that
-    matches `line_re`. The block is bounded by the next top-level job header
-    (two-space indent + name + colon) or end of file."""
-    pattern = re.compile(
-        r"(  " + re.escape(job) + r":\n(?:(?!^  \w[\w-]*:).*\n)*?" + line_re + r")"
-        + re.escape(old),
-        re.MULTILINE,
-    )
-    text, n = pattern.subn(r"\g<1>" + new, text, count=1)
-    if n != 1:
-        die(f"failed to update {job}: pattern {line_re!r} matched {n} times")
-    return text
-
-
-def update_workflow(old: str, new: str) -> None:
+def update_workflow(new: str) -> None:
     text = WORKFLOW_PATH.read_text()
-    original = text
-
-    duckdb_line = r"      duckdb_version: "
-
-    for job in ("duckdb-stable-build", "code-quality-check"):
-        text = _replace_in_job(text, job, duckdb_line, old, new)
-
-    if text == original:
-        die("workflow file would be unchanged — already on this version?")
+    text = re.sub(DUCKDB_VERSION_LINE, rf"\g<1>{new}", text, count=1, flags=re.MULTILINE)
 
     WORKFLOW_PATH.write_text(text)
     logger.info(f"updated {WORKFLOW_PATH.relative_to(REPO_ROOT)}")
@@ -219,7 +197,7 @@ def main() -> int:
         logger.info(f"created branch {branch}")
 
     update_submodule("duckdb", new_version)
-    update_workflow(old_version, new_version)
+    update_workflow(new_version)
 
     logger.info("staged diff:")
     run(["git", "--no-pager", "diff", "--cached", "--stat"], cwd=REPO_ROOT)

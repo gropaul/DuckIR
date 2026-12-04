@@ -1,0 +1,13 @@
+# name: benchmark/vss/sift1m.benchmark.in
+# description: The SIFT1M files and the sizes shared by the benchmark/vss templates. Each load attaches the dataset database sift1m.duckdb and downloads SIFT1M from Hugging Face into it when the tables are missing
+# group: [vss]
+
+require httpfs load_only
+
+argument sift1m_train hf://datasets/open-vdb/sift-128-euclidean/train/train-00001-of-00001.parquet
+argument sift1m_test hf://datasets/open-vdb/sift-128-euclidean/test/test-00001-of-00001.parquet
+
+# The templates add half a row group to the table sizes, so no table ends on a row group boundary. sift1m_rows is a
+# multiple of 5 row groups, so the 40% of the insert template also ends half a row group past a boundary.
+argument sift1m_rows 491520
+argument sift1m_row_group_size 16384
